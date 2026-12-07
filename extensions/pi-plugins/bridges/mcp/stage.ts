@@ -53,11 +53,10 @@ const mcpReplacementInternals = new WeakMap<
 >();
 
 /**
- * Read the scoped `mcp.json` document. ENOENT/ENOTDIR -> empty doc.
- * Top-level non-object (array / primitive) is treated as empty so a
- * malformed scoped doc cannot poison the ours/theirs partition; the
- * subsequent commit will overwrite it with a well-formed document.
- * Other I/O errors propagate.
+ * Read the scoped `mcp.json` document. ENOENT/ENOTDIR -> empty doc. A file
+ * that exists but is malformed JSON or not a JSON object throws: staging
+ * rewrites this file, and the user's other servers live in it, so a doc we
+ * cannot read is never replaced. Other I/O errors propagate.
  */
 async function readScopedDoc(filePath: string): Promise<RawMcpDoc> {
   let text: string;
@@ -75,15 +74,19 @@ async function readScopedDoc(filePath: string): Promise<RawMcpDoc> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch {
-    // Tolerate malformed scoped doc -- treat as empty. The user's existing
-    // foreign entries (if any) are lost on commit, which is acceptable
-    // because a malformed mcp.json was already broken before we showed up.
-    return {};
+  } catch (err) {
+    throw new Error(
+      `malformed JSON at ${filePath}: ${errorMessage(err)}; fix it before staging MCP servers, it was not overwritten`,
+      {
+        cause: err,
+      },
+    );
   }
 
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return {};
+    throw new Error(
+      `${filePath} does not hold a JSON object; fix it before staging MCP servers, it was not overwritten`,
+    );
   }
 
   return parsed as RawMcpDoc;
@@ -162,11 +165,18 @@ function stampServers(
 }
 
 /** Replace `${CLAUDE_PLUGIN_ROOT}` / `${CLAUDE_PLUGIN_DATA}` in every string value, recursively. */
-export function substituteServerVars(servers: Record<string, unknown>, vars: ClaudePluginVars): Record<string, unknown> {
+export function substituteServerVars(
+  servers: Record<string, unknown>,
+  vars: ClaudePluginVars,
+): Record<string, unknown> {
   const walk = (value: unknown): unknown => {
-    if (typeof value === "string") {return substituteClaudeVars(value, vars);}
+    if (typeof value === "string") {
+      return substituteClaudeVars(value, vars);
+    }
 
-    if (Array.isArray(value)) {return value.map(walk);}
+    if (Array.isArray(value)) {
+      return value.map(walk);
+    }
 
     if (value !== null && typeof value === "object") {
       return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v)]));

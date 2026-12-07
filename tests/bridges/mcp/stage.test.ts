@@ -578,7 +578,11 @@ test("prepareStageMcpServers substitutes ${CLAUDE_PLUGIN_ROOT}/${CLAUDE_PLUGIN_D
           command: "python3",
           args: ["-m", "server", "--root", "${CLAUDE_PLUGIN_ROOT}/x"],
           cwd: "${CLAUDE_PLUGIN_ROOT}/daw",
-          env: { PYTHONPATH: "${CLAUDE_PLUGIN_ROOT}/daw", DATA: "${CLAUDE_PLUGIN_DATA}", TOKEN: "${API_TOKEN}" },
+          env: {
+            PYTHONPATH: "${CLAUDE_PLUGIN_ROOT}/daw",
+            DATA: "${CLAUDE_PLUGIN_DATA}",
+            TOKEN: "${API_TOKEN}",
+          },
           timeout: 30,
         },
       },
@@ -593,8 +597,36 @@ test("prepareStageMcpServers substitutes ${CLAUDE_PLUGIN_ROOT}/${CLAUDE_PLUGIN_D
     assert.equal(daw.cwd, "/plugins/acme/daw");
     assert.deepEqual(daw.args, ["-m", "server", "--root", "/plugins/acme/x"]);
     // Other ${NAME} references stay for Pi to expand from the environment.
-    assert.deepEqual(daw.env, { PYTHONPATH: "/plugins/acme/daw", DATA: "/data/acme", TOKEN: "${API_TOKEN}" });
+    assert.deepEqual(daw.env, {
+      PYTHONPATH: "/plugins/acme/daw",
+      DATA: "/data/acme",
+      TOKEN: "${API_TOKEN}",
+    });
     assert.equal(daw.timeout, 30);
     assert.deepEqual(daw[PI_PLUGINS_MARKER_KEY], { plugin: PLUGIN, marketplace: MP });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A scoped mcp.json that cannot be read is refused, never overwritten
+// ---------------------------------------------------------------------------
+
+test("prepareStageMcpServers refuses a malformed or non-object mcp.json and leaves it untouched", async () => {
+  await withTmpScope(async ({ cwd, locations }) => {
+    await mkdir(path.dirname(locations.mcpJsonPath), { recursive: true });
+    for (const text of ['{"mcpServers": {"mine": {"command": "keep"}', "[1, 2]"]) {
+      await writeFile(locations.mcpJsonPath, text);
+      await assert.rejects(
+        prepareStageMcpServers({
+          locations,
+          cwd,
+          marketplaceName: MP,
+          pluginName: PLUGIN,
+          servers: { a: { command: "x" } },
+        }),
+        /it was not overwritten/,
+      );
+      assert.equal(await readFile(locations.mcpJsonPath, "utf8"), text);
+    }
   });
 });
